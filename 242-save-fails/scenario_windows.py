@@ -89,6 +89,19 @@ def choose_folder(title, folder):
     time.sleep(3)
 
 
+def choose_target(title, target):
+    # Windows' save chooser: the new place typed as the file name, accepted with Enter.
+    chooser = dialog(title)
+    snapshot("save-chooser")
+    edits = chooser.descendants(control_type="Edit")
+    named = [edit for edit in edits if edit.element_info.name.rstrip(":").replace("&", "") == "File name"]
+    box = (named or edits)[0]
+    box.set_edit_text(str(target))
+    snapshot("save-chooser-typed")
+    keyboard.send_keys("{ENTER}")
+    time.sleep(3)
+
+
 def save_error(window):
     # The text of the app's "The project was not saved" dialog, or None.
     for control in window.descendants():
@@ -133,19 +146,18 @@ def main():
         choose_folder("Open an edi project folder", project)
         time.sleep(15)
         snapshot("opened", window)
-        click(window, "appBar.button.save")
+        window.set_focus()
+        keyboard.send_keys("^s")
         outcome(window, "save", results)
         targets = project.parent / "saved"
         targets.mkdir(exist_ok=True)
         for kind in ("folder", "zip", "copy"):
             click(window, "project.saveAs")
             click(window, f"project.saveAs.{kind}")
-            snapshot(f"save-as-{kind}-chooser", window)
             target = targets / ("as.zip" if kind == "zip" else f"as {kind}")
-            if kind != "zip":
-                target.mkdir(exist_ok=True)
-            choose_folder(find_title(), target)
+            choose_target(find_title(), target)
             outcome(window, f"save as {kind}", results)
+            print(f"  {target} exists: {target.exists()}")
     finally:
         app.kill()
     failed = [(label, error) for label, error in results if error]
