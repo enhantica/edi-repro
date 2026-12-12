@@ -1,0 +1,52 @@
+name: repro
+
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Folder of the reported problem
+        default: 242-save-fails
+      build:
+        description: edi release tag (for example v26.18)
+        default: v26.18
+
+permissions:
+  contents: read
+
+env:
+  SCENARIO: ${{ inputs.scenario || '242-save-fails' }}
+  BUILD: ${{ inputs.build || 'v26.18' }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the edi build
+        run: |
+          gh release download "$BUILD" -R enhantica/edi -p 'EasyDiffraction-*-Windows-x64.exe' -D installer
+          ls installer
+          installer=$(ls installer/EasyDiffraction-*-Windows-x64.exe | grep -v Offline | head -1)
+          "$installer" --root 'C:\edi' --accept-licenses --default-answer --confirm-command install
+          ls /c/edi/bin
+      - name: Make the project
+        run: python "$SCENARIO/build_project.py" "$RUNNER_TEMP"
+      - name: Run the scenario
+        run: |
+          pip install pywinauto pillow
+          python "$SCENARIO/scenario_windows.py" 'C:\edi\bin\EasyDiffraction.exe' "$RUNNER_TEMP/P6_3c'm'_example" seen
+      - name: Keep what the scenario saw
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seen-windows
+          path: seen
