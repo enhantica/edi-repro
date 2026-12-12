@@ -46,6 +46,10 @@ def find(window, name, timeout=30):
     raise SystemExit(f"no control named {name}")
 
 
+def visible(window, name):
+    return any(c.element_info.automation_id.endswith(name) for c in window.descendants())
+
+
 def click(window, name, timeout=30):
     control = find(window, name, timeout)
     try:
@@ -96,7 +100,9 @@ def choose_target(title, target):
     edits = chooser.descendants(control_type="Edit")
     named = [edit for edit in edits if edit.element_info.name.rstrip(":").replace("&", "") == "File name"]
     box = (named or edits)[0]
-    box.set_edit_text(str(target))
+    box.set_focus()
+    keyboard.send_keys("^a{BACKSPACE}")
+    keyboard.send_keys(str(target), with_spaces=True)
     snapshot("save-chooser-typed")
     keyboard.send_keys("{ENTER}")
     time.sleep(3)
@@ -161,11 +167,18 @@ def main():
         targets.mkdir(exist_ok=True)
         for kind in ("folder", "zip", "copy"):
             click(window, "project.saveAs")
-            click(window, f"project.saveAs.{kind}")
+            if kind == "copy":
+                # "Save a copy" is a box applying to the folder and zip entries.
+                click(window, "project.saveAs.copy")
+                if not visible(window, "project.saveAs.folder"):
+                    click(window, "project.saveAs")
+                click(window, "project.saveAs.folder")
+            else:
+                click(window, f"project.saveAs.{kind}")
             target = targets / ("as.zip" if kind == "zip" else f"as {kind}")
             choose_target(find_title(), target)
             outcome(window, f"save as {kind}", results)
-            print(f"  {target} exists: {target.exists()}")
+            print(f"  {target} exists: {target.exists()}; in saved: {sorted(p.name for p in targets.iterdir())}")
     finally:
         app.kill()
     failed = [(label, error) for label, error in results if error]
