@@ -72,7 +72,10 @@ def dialog(title, timeout=30):
 def choose_folder(title, folder):
     # Windows' folder chooser: the path typed into its folder box, then its accept button.
     chooser = dialog(title)
-    box = chooser.child_window(control_type="Edit", found_index=0)
+    snapshot("chooser")
+    edits = chooser.descendants(control_type="Edit")
+    named = [edit for edit in edits if edit.window_text().rstrip(":") in ("Folder", "File name")]
+    box = (named or edits)[-1]
     box.set_edit_text(str(folder))
     snapshot("chooser-typed")
     keyboard.send_keys("{ENTER}")
