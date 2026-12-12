@@ -80,12 +80,12 @@ def choose_folder(title, folder):
     snapshot("chooser-typed")
     keyboard.send_keys("{ENTER}")
     time.sleep(2)
-    for top in Desktop(backend="uia").windows():
-        if top.window_text() == title:
-            for button in top.descendants(control_type="Button"):
-                if button.window_text() in ("Open", "Select Folder", "Save"):
-                    button.click_input()
-                    break
+    chooser = dialog(title)
+    snapshot("chooser-entered")
+    for button in chooser.descendants(control_type="Button"):
+        if button.window_text() in ("Open", "Select Folder", "Save", "Choose"):
+            button.click_input()
+            break
     time.sleep(3)
 
 
@@ -157,9 +157,10 @@ def main():
 def find_title():
     # The title of whichever chooser the app opened last.
     for top in Desktop(backend="uia").windows():
-        title = top.window_text()
-        if title and "EasyDiffraction" not in title:
-            return title
+        for candidate in [top, *top.children()]:
+            title = candidate.window_text()
+            if candidate.element_info.control_type == "Window" and title and "EasyDiffraction" not in title:
+                return title
     return ""
 
 
