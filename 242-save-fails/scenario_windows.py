@@ -1,9 +1,9 @@
-"""Open the made-up project in the installed app and save it, through the app's own windows.
+"""Open the made-up project in the installed app and save it four ways, through the app's own windows.
 
     python scenario_windows.py <EasyDiffraction.exe> <project folder> <output folder>
 
-Writes what it saw into the output folder (the window's controls and screenshots) and exits 1 when
-a save shows an error.
+Each step leaves a screenshot and the window's controls in the output folder. Exits 1 when a save
+shows an error, naming it.
 """
 
 import sys
@@ -11,22 +11,105 @@ import time
 from pathlib import Path
 
 from PIL import ImageGrab
-from pywinauto import Application, Desktop
+from pywinauto import Application, Desktop, keyboard
+
+OUT = Path(".")
+STEP = [0]
 
 
-def snapshot(out, name, window=None):
-    ImageGrab.grab(all_screens=True).save(out / f"{name}.png")
-    if window is not None:
-        lines = []
+def snapshot(name, window=None):
+    STEP[0] += 1
+    stem = OUT / f"{STEP[0]:02d}-{name}"
+    ImageGrab.grab(all_screens=True).save(f"{stem}.png")
+    lines = []
+    for top in Desktop(backend="uia").windows():
+        lines.append(f"== window {top.window_text()!r}")
+        try:
+            for control in top.descendants():
+                info = control.element_info
+                if info.name or info.automation_id:
+                    lines.append(f"{info.control_type}\t{info.name!r}\t{info.automation_id!r}")
+        except Exception as error:  # a window can close while it is read
+            lines.append(f"(unreadable: {error})")
+    Path(f"{stem}.txt").write_text("\n".join(lines), encoding="utf-8")
+
+
+def find(window, name, timeout=30):
+    # A control by its QML object name, the last part of its automation id.
+    deadline = time.time() + timeout
+    while time.time() < deadline:
         for control in window.descendants():
-            info = control.element_info
-            lines.append(f"{info.control_type}\t{info.name!r}\t{info.automation_id!r}\t{info.class_name!r}")
-        (out / f"{name}.txt").write_text("\n".join(lines), encoding="utf-8")
+            if control.element_info.automation_id.endswith(name):
+                return control
+        time.sleep(1)
+    snapshot(f"missing-{name}")
+    raise SystemExit(f"no control named {name}")
+
+
+def click(window, name, timeout=30):
+    control = find(window, name, timeout)
+    try:
+        control.invoke()
+    except Exception:
+        control.click_input()
+    time.sleep(2)
+
+
+def dialog(title, timeout=30):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        for top in Desktop(backend="uia").windows():
+            if top.window_text() == title:
+                return top
+            for child in top.children():
+                if child.window_text() == title:
+                    return child
+        time.sleep(1)
+    snapshot("missing-dialog")
+    raise SystemExit(f"no dialog titled {title!r}")
+
+
+def choose_folder(title, folder):
+    # Windows' folder chooser: the path typed into its folder box, then its accept button.
+    chooser = dialog(title)
+    box = chooser.child_window(control_type="Edit", found_index=0)
+    box.set_edit_text(str(folder))
+    snapshot("chooser-typed")
+    keyboard.send_keys("{ENTER}")
+    time.sleep(2)
+    for top in Desktop(backend="uia").windows():
+        if top.window_text() == title:
+            for button in top.descendants(control_type="Button"):
+                if button.window_text() in ("Open", "Select Folder", "Save"):
+                    button.click_input()
+                    break
+    time.sleep(3)
+
+
+def save_error(window):
+    # The text of the app's "The project was not saved" dialog, or None.
+    for control in window.descendants():
+        text = control.window_text()
+        if "was being saved" in text or "could not be" in text or "not saved" in text.lower():
+            return text
+    return None
+
+
+def outcome(window, label, results):
+    time.sleep(5)
+    snapshot(label, window)
+    error = save_error(window)
+    results.append((label, error))
+    print(f"{label}: {'error: ' + error if error else 'saved'}")
+    if error:
+        keyboard.send_keys("{ESC}")
+        time.sleep(1)
 
 
 def main():
-    exe, project, out = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
-    out.mkdir(parents=True, exist_ok=True)
+    global OUT
+    exe, project, OUT = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+    OUT.mkdir(parents=True, exist_ok=True)
     app = Application(backend="uia").start(f'"{exe}"', timeout=60)
     window = None
     deadline = time.time() + 120
@@ -34,16 +117,47 @@ def main():
         for candidate in Desktop(backend="uia").windows():
             if "EasyDiffraction" in candidate.window_text():
                 window = candidate
-                break
         time.sleep(2)
     if window is None:
-        snapshot(out, "no-window")
+        snapshot("no-window")
         raise SystemExit("the app's window did not appear")
-    time.sleep(15)
-    snapshot(out, "start", window)
-    print("window:", window.window_text())
-    print("project:", project)
-    app.kill()
+    time.sleep(10)
+    results = []
+    try:
+        click(window, "home.start")
+        click(window, "project.load")
+        click(window, "project.load.folder")
+        choose_folder("Open an edi project folder", project)
+        time.sleep(15)
+        snapshot("opened", window)
+        click(window, "appBar.button.save")
+        outcome(window, "save", results)
+        targets = project.parent / "saved"
+        targets.mkdir(exist_ok=True)
+        for kind in ("folder", "zip", "copy"):
+            click(window, "project.saveAs")
+            click(window, f"project.saveAs.{kind}")
+            snapshot(f"save-as-{kind}-chooser", window)
+            target = targets / ("as.zip" if kind == "zip" else f"as {kind}")
+            if kind != "zip":
+                target.mkdir(exist_ok=True)
+            choose_folder(find_title(), target)
+            outcome(window, f"save as {kind}", results)
+    finally:
+        app.kill()
+    failed = [(label, error) for label, error in results if error]
+    print("results:", results)
+    if failed:
+        raise SystemExit(f"saving failed: {failed}")
+
+
+def find_title():
+    # The title of whichever chooser the app opened last.
+    for top in Desktop(backend="uia").windows():
+        title = top.window_text()
+        if title and "EasyDiffraction" not in title:
+            return title
+    return ""
 
 
 if __name__ == "__main__":
