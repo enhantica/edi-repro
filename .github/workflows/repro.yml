@@ -8,7 +8,7 @@ on:
         description: Folder of the reported problem
         default: 242-save-fails
       build:
-        description: edi release tag (for example v26.18)
+        description: edi release tag (v26.18), or test:<tag> for an edi-test-builds build (test:v26.18.2)
         default: v26.18
 
 permissions:
@@ -33,10 +33,18 @@ jobs:
           python-version: "3.12"
       - name: Install the edi build
         run: |
-          gh release download "$BUILD" -R enhantica/edi -p 'EasyDiffraction-*-Windows-x64.exe' -D installer
-          ls installer
-          installer=$(ls installer/EasyDiffraction-*-Windows-x64.exe | grep -v Offline | head -1)
-          "$installer" --root 'C:\edi' --accept-licenses --default-answer --confirm-command install
+          case "$BUILD" in
+            test:*)
+              tag="${BUILD#test:}"
+              gh release download "$tag" -R enhantica/edi-test-builds -p 'component-windows-x86_64-org.easydiffraction.app-*' -D components
+              for archive in components/*.7z; do 7z x -y -o'C:\edi' "$archive" > /dev/null; done
+              ;;
+            *)
+              gh release download "$BUILD" -R enhantica/edi -p 'EasyDiffraction-*-Windows-x64.exe' -D installer
+              installer=$(ls installer/EasyDiffraction-*-Windows-x64.exe | grep -v Offline | head -1)
+              "$installer" --root 'C:\edi' --accept-licenses --default-answer --confirm-command install
+              ;;
+          esac
           ls /c/edi/bin
       - name: Make the project
         run: python "$SCENARIO/build_project.py" "$RUNNER_TEMP"

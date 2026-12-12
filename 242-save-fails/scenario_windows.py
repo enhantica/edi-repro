@@ -103,12 +103,21 @@ def choose_target(title, target):
 
 
 def save_error(window):
-    # The text of the app's "The project was not saved" dialog, or None.
+    # The message of the app's "The project was not saved" dialog, or None.
     for control in window.descendants():
-        text = control.window_text()
-        if "was being saved" in text or "could not be" in text or "not saved" in text.lower():
-            return text
+        if control.element_info.automation_id.endswith("save.error.message"):
+            return control.window_text() or "The project was not saved"
     return None
+
+
+def dismiss_error(window):
+    for control in window.descendants(control_type="Button"):
+        if control.window_text() == "OK" and "ErrorDialog" in control.element_info.automation_id:
+            control.click_input()
+            time.sleep(2)
+            return
+    keyboard.send_keys("{ESC}")
+    time.sleep(2)
 
 
 def outcome(window, label, results):
@@ -118,8 +127,7 @@ def outcome(window, label, results):
     results.append((label, error))
     print(f"{label}: {'error: ' + error if error else 'saved'}")
     if error:
-        keyboard.send_keys("{ESC}")
-        time.sleep(1)
+        dismiss_error(window)
 
 
 def main():
@@ -171,7 +179,8 @@ def find_title():
     for top in Desktop(backend="uia").windows():
         for candidate in [top, *top.children()]:
             title = candidate.window_text()
-            if candidate.element_info.control_type == "Window" and title and "EasyDiffraction" not in title:
+            if (candidate.element_info.control_type == "Window" and title and "EasyDiffraction" not in title
+                    and title != "The project was not saved"):
                 return title
     return ""
 
